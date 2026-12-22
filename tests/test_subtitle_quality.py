@@ -102,7 +102,8 @@ def test_quality_server_injects_ui_and_registers_api_route() -> None:
     paths = [getattr(route, "path", "") for route in server_quality.app.routes]
 
     assert "/api/subtitle-quality" in paths
-    assert paths.index("/api/subtitle-quality") < paths.index("")
+    # The catch-all mount must stay last, after every route it would otherwise hide.
+    assert getattr(server_quality.app.routes[-1], "app", None) is server_quality.existing_app
 
     response = asyncio.run(server_quality.index())
     body = response.body.decode("utf-8")

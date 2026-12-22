@@ -7,9 +7,10 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .audio import missing_ffmpeg_tools, synthesize_timeline
+from .audio import missing_ffmpeg_tools, report_progress, synthesize_timeline
 from .extract import extract_english_subtitles
 from .subtitles import load_vtt
+from .translate import PROVIDERS, Translator, parse_notes, translate_vtt
 
 DEFAULT_VOICE = "ko-KR-SunHiNeural"
 
@@ -28,6 +29,15 @@ def build_parser() -> argparse.ArgumentParser:
     extract_parser.add_argument("url")
     extract_parser.add_argument("--output-dir", type=Path, default=Path("output/en"))
     extract_parser.add_argument("--language", default="en.*")
+
+    translate_parser = subparsers.add_parser(
+        "translate", help="Translate an English VTT into Korean and check the result."
+    )
+    translate_parser.add_argument("vtt", type=Path)
+    translate_parser.add_argument("--provider", choices=list(PROVIDERS), default="claude")
+    translate_parser.add_argument("--model", default="")
+    translate_parser.add_argument("--glossary", type=Path, help="Lines such as: LLM = LLM | 엘엘엠 (English = caption | reading)")
+    translate_parser.add_argument("--output-dir", type=Path, default=Path("output/ko"))
 
     synth_parser = subparsers.add_parser(
         "synthesize", help="Create a Korean WAV from a translated VTT file."
@@ -60,6 +70,19 @@ def main(argv: list[str] | None = None) -> int:
             print("Created subtitle files:")
             for path in paths:
                 print(f"- {path}")
+            return 0
+
+        if args.command == "translate":
+            notes = parse_notes(args.glossary.read_text("utf-8-sig") if args.glossary else "")
+            report = translate_vtt(
+                args.vtt, args.output_dir, Translator(args.provider, args.model), notes,
+                report_progress,
+            )
+            print(f"Created: {report.path}")
+            if report.speech_path != report.path:
+                print(f"Created: {report.speech_path} (음성 합성용)")
+            for warning in report.warnings:
+                print(f"- 확인 필요: {warning}")
             return 0
 
         if args.command == "synthesize":

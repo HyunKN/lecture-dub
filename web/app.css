@@ -2098,3 +2098,83 @@ body.collapsed .main-content {
     align-items: flex-start;
   }
 }
+
+/* ── Automatic translation (Step 2) ─────────────────────────── */
+#translate-panel .form-grid {
+  margin-bottom: 8px;
+}
+
+#translate-panel select {
+  min-width: 0;
+  width: 100%;
+}
+
+#translate-panel input,
+#translate-panel textarea {
+  width: 100%;
+  padding: 0 14px;
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+}
+
+#translate-panel input {
+  height: 44px;
+}
+
+#translate-panel textarea {
+  padding: 10px 14px;
+  resize: vertical;
+}
+
+.translate-hint {
+  margin: 0 0 14px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.translate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.translate-result {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-light);
+  border-left: 4px solid #22c55e;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.translate-result.needs-check {
+  border-left-color: #d97706;
+}
+
+.translate-result.error {
+  border-left-color: #dc2626;
+}
+
+.translate-result ul {
+  max-height: 200px;
+  margin: 8px 0 0;
+  padding-left: 18px;
+  overflow: auto;
+}
+
+.translate-result summary {
+  margin-top: 8px;
+  cursor: pointer;
+}
+
+.manual-translate>summary {
+  margin-bottom: 14px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}

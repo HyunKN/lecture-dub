@@ -57,3 +57,10 @@ def test_ffmpeg_status_endpoint_reports_ready(monkeypatch) -> None:
     payload = asyncio.run(server_local.ffmpeg_status())
     assert payload["ready"] is True
     assert payload["missing"] == []
+
+
+def test_reading_file_shares_dub_name_with_caption_file() -> None:
+    from pathlib import Path
+
+    assert server_local._resolve_output(Path("a.tts.ko.vtt"), "").name == "a.ko.wav"
+    assert server_local._resolve_output(Path("a.ko.vtt"), "").name == "a.ko.wav"
