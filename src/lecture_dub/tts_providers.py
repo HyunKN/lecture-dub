@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -53,6 +55,12 @@ def resolve_model(models_root: Path, model_id: str) -> LocalModel:
                 raise RuntimeError(model.reason or "선택한 로컬 모델을 사용할 수 없습니다.")
             return model
     raise RuntimeError("선택한 로컬 TTS 모델을 찾을 수 없습니다. 모델 폴더를 다시 스캔해 주세요.")
+
+
+EDGE_ATTEMPTS = 3
+EDGE_RETRY_SECONDS = 1.0
+# Stop early when nothing gets through, for example when the internet is disconnected.
+MAX_CONSECUTIVE_FAILURES = 3
 
 
 async def _edge_generate(text: str, output: Path, voice: str, rate: str) -> None:
@@ -355,6 +363,60 @@ def _convert_local_wav(source: Path, output: Path, max_duration: float, base_spe
     return audio_mod.probe_duration(output)
 
 
+def _segment_cache_dir(output: Path) -> Path:
+    digest = hashlib.sha256(output.name.encode("utf-8")).hexdigest()[:16]
+    return output.parent / ".tts-cache" / digest
+
+
+def _segment_key(selection: ProviderSelection, text: str) -> str:
+    """Identify one spoken line, so an edited line is regenerated and the rest are reused."""
+    parts = [selection.engine, selection.model_id, selection.voice, selection.rate, text]
+    return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode("utf-8")).hexdigest()[:32]
+
+
+def _has_speech(text: str) -> bool:
+    return any(character.isalnum() for character in text)
+
+
+def _clock(seconds: float) -> str:
+    total = int(seconds)
+    return f"{total // 3600:02d}:{total % 3600 // 60:02d}:{total % 60:02d}"
+
+
+async def _generate_segment(
+    selection: ProviderSelection, model: LocalModel | None, text: str, output: Path
+) -> None:
+    if selection.engine == "edge":
+        for attempt in range(1, EDGE_ATTEMPTS + 1):
+            try:
+                await _edge_generate(text, output, selection.voice, selection.rate)
+                return
+            except Exception as exc:
+                if attempt == EDGE_ATTEMPTS:
+                    raise
+                LOGGER.warning("Edge TTS 재시도 %d/%d: %s", attempt, EDGE_ATTEMPTS - 1, exc)
+                await asyncio.sleep(EDGE_RETRY_SECONDS * 2 ** (attempt - 1))
+
+    assert model is not None
+    if selection.engine == "qwen3-tts":
+        await _qwen_generate(model, text, output, selection.voice)
+    elif selection.engine == "supertonic-3":
+        await _supertonic_generate(model, text, output, selection.voice, selection.rate)
+    elif selection.engine == "fish-s2-pro":
+        await _fish_generate(model, text, output)
+    else:
+        raise RuntimeError(f"지원하지 않는 TTS 엔진입니다: {selection.engine}")
+
+
+def _convert_segment(selection: ProviderSelection, raw: Path, output: Path, slot: float) -> None:
+    if selection.engine == "edge":
+        audio_mod.convert_to_timeline_wav(raw, output, max_duration=slot)
+        return
+    # Supertonic already applies the requested rate while generating.
+    speed = 1.0 if selection.engine == "supertonic-3" else _rate_multiplier(selection.rate)
+    _convert_local_wav(raw, output, slot, speed)
+
+
 async def synthesize_timeline_with_provider(
     cues: list[Cue],
     output: Path,
@@ -363,6 +425,7 @@ async def synthesize_timeline_with_provider(
     keep_segments: bool = False,
     progress: ProgressCallback | None = None,
 ) -> None:
+    """Create the dub. Finished lines survive a failure, so running it again resumes."""
     audio_mod.require_ffmpeg()
     if not cues:
         raise ValueError("At least one subtitle cue is required")
@@ -375,61 +438,71 @@ async def synthesize_timeline_with_provider(
             raise RuntimeError("선택한 TTS 엔진과 모델 정보가 일치하지 않습니다.")
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    temporary_parent = output.parent if keep_segments else None
-    with tempfile.TemporaryDirectory(prefix="lecture-dub-", dir=temporary_parent) as temp_name:
+    cache_dir = _segment_cache_dir(output)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    suffix = ".mp3" if selection.engine == "edge" else ".wav"
+    total = len(cues)
+    speech: list[tuple[Cue, Path, float]] = []
+    failures: list[tuple[Cue, Exception]] = []
+    consecutive_failures = 0
+
+    report("TTS 생성", 0, total)
+    for index, cue in enumerate(cues):
+        next_start = cues[index + 1].start if index + 1 < total else cue.end
+        slot = max(0.15, next_start - cue.start)
+        if _has_speech(cue.text):
+            segment = cache_dir / f"{_segment_key(selection, cue.text)}{suffix}"
+            if not segment.is_file():
+                partial = segment.with_name(f"partial-{segment.name}")
+                try:
+                    await _generate_segment(selection, model, cue.text, partial)
+                    os.replace(partial, segment)
+                    consecutive_failures = 0
+                except Exception as exc:
+                    partial.unlink(missing_ok=True)
+                    failures.append((cue, exc))
+                    consecutive_failures += 1
+                    if model is not None or consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                        break
+                    continue
+            speech.append((cue, segment, slot))
+        report("TTS 생성", index + 1, total)
+
+    if failures:
+        cue, error = failures[0]
+        raise RuntimeError(
+            f"음성을 만들지 못한 구간이 있습니다 ({len(failures)}개, 처음 구간 {_clock(cue.start)} "
+            f"'{cue.text[:30]}'): {error}. 완성된 {len(speech)}개 구간은 저장했습니다. "
+            "같은 설정으로 다시 실행하면 이어서 만듭니다."
+        ) from error
+
+    with tempfile.TemporaryDirectory(prefix="lecture-dub-") as temp_name:
         temp_dir = Path(temp_name)
-        prepared: list[tuple[Cue, Path, float]] = []
-        total = len(cues)
-        report("TTS 생성", 0, total)
-
-        for index, cue in enumerate(cues):
-            next_start = cues[index + 1].start if index + 1 < total else cue.end
-            slot = max(0.15, next_start - cue.start)
-            raw_path = temp_dir / f"{index:05d}.{'mp3' if selection.engine == 'edge' else 'raw.wav'}"
-            wav_path = temp_dir / f"{index:05d}.wav"
-
-            if selection.engine == "edge":
-                await _edge_generate(cue.text, raw_path, selection.voice, selection.rate)
-                duration = audio_mod.convert_to_timeline_wav(raw_path, wav_path, max_duration=slot)
-            elif selection.engine == "qwen3-tts":
-                assert model is not None
-                await _qwen_generate(model, cue.text, raw_path, selection.voice)
-                duration = _convert_local_wav(raw_path, wav_path, slot, _rate_multiplier(selection.rate))
-            elif selection.engine == "supertonic-3":
-                assert model is not None
-                await _supertonic_generate(model, cue.text, raw_path, selection.voice, selection.rate)
-                duration = _convert_local_wav(raw_path, wav_path, slot, 1.0)
-            elif selection.engine == "fish-s2-pro":
-                assert model is not None
-                await _fish_generate(model, cue.text, raw_path)
-                duration = _convert_local_wav(raw_path, wav_path, slot, _rate_multiplier(selection.rate))
-            else:
-                raise RuntimeError(f"지원하지 않는 TTS 엔진입니다: {selection.engine}")
-
-            prepared.append((cue, wav_path, duration))
-            report("TTS 생성", index + 1, total)
-
         with wave.open(str(output), "wb") as target:
             target.setnchannels(audio_mod.CHANNELS)
             target.setsampwidth(audio_mod.SAMPLE_WIDTH)
             target.setframerate(audio_mod.SAMPLE_RATE)
             cursor = 0.0
-            report("WAV 조립", 0, total)
-            for index, (cue, wav_path, _duration) in enumerate(prepared):
+            report("WAV 조립", 0, max(1, len(speech)))
+            for index, (cue, segment, slot) in enumerate(speech):
+                wav_path = temp_dir / f"{index:05d}.wav"
+                await asyncio.to_thread(_convert_segment, selection, segment, wav_path, slot)
                 if cue.start > cursor:
                     audio_mod.write_silence(target, cue.start - cursor)
                     cursor = cue.start
                 cursor += audio_mod.append_wav(target, wav_path)
-                report("WAV 조립", index + 1, total)
+                if not keep_segments:
+                    wav_path.unlink()
+                report("WAV 조립", index + 1, len(speech))
             target.writeframes(b"")
 
         if keep_segments:
-            import shutil
-
             segment_dir = output.with_suffix("").with_name(output.stem + "-segments")
             if segment_dir.exists():
                 shutil.rmtree(segment_dir)
             shutil.copytree(temp_dir, segment_dir)
+
+    shutil.rmtree(cache_dir, ignore_errors=True)
 
 
 async def preview_with_provider(

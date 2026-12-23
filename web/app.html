@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lecture Dub — 올인원 더빙 스튜디오</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/sunn-us/SUIT@2.0.2/fonts/static/woff2/SUIT.css">
-  <link rel="stylesheet" href="/web/app.css?v=20260809-4">
+  <link rel="stylesheet" href="/web/app.css?v=20261222-1">
 </head>
 <body class="app-body study-desk">
 
@@ -96,11 +96,59 @@
             <div class="step-num">Step 2</div>
             <div class="header-titles">
               <h2>한국어 자막 번역 & 업로드</h2>
-              <p>추출된 영어 자막을 번역한 후 한국어 VTT 파일로 업로드합니다.</p>
+              <p>자동으로 번역하거나, 직접 번역한 한국어 VTT를 업로드합니다.</p>
             </div>
             <span class="status-pill" id="badge-translate">대기 중</span>
           </div>
           <div class="card-body">
+            <div class="guide-panel" id="translate-panel">
+              <div class="form-grid">
+                <div class="form-group">
+                  <label for="translate-source">번역할 영어 자막</label>
+                  <select id="translate-source"></select>
+                </div>
+                <div class="form-group">
+                  <label for="translate-provider">번역 서비스</label>
+                  <select id="translate-provider"></select>
+                </div>
+                <div class="form-group">
+                  <div class="label-with-action">
+                    <label for="translate-model">모델</label>
+                    <button type="button" class="btn-copy" id="btn-load-models">목록 불러오기</button>
+                  </div>
+                  <input type="text" id="translate-model" list="translate-models" placeholder="모델 이름" autocomplete="off">
+                  <datalist id="translate-models"></datalist>
+                </div>
+                <div class="form-group">
+                  <label for="translate-key">API 키</label>
+                  <input type="password" id="translate-key" autocomplete="off">
+                </div>
+              </div>
+              <p class="translate-hint" id="translate-key-hint"></p>
+              <div class="form-group">
+                <div class="label-with-action">
+                  <label for="translate-glossary">용어집 (다음 강의에도 사용)</label>
+                  <button type="button" class="btn-copy" id="btn-draft-glossary" disabled>자막 점검하기</button>
+                </div>
+                <textarea id="translate-glossary" rows="6" placeholder="LLM = LLM | 엘엘엠&#10;fine-tuning = 파인튜닝&#10;overfitting = 과적합"></textarea>
+                <p class="translate-hint">번역을 시작하면 AI가 자동으로 채웁니다. 고치고 싶을 때만 한 줄에 하나씩 <strong>영어 = 자막에 보일 말 | 음성으로 읽을 말</strong>로 적습니다. 읽을 말이 자막과 같으면 | 뒤를 생략합니다.</p>
+                <label for="translate-notes">이 강의의 번역 노트</label>
+                <textarea id="translate-notes" rows="5" placeholder="soft marks -> softmax&#10;bias = 바이어스&#10;ballpark number = 대략적인 수치"></textarea>
+                <p class="translate-hint">잘못 받아쓴 말은 <strong>틀린 영어 -&gt; 바른 영어</strong>로, 뜻이 여럿이거나 직역하면 어색한 말은 용어집과 같은 방식으로 적습니다.</p>
+              </div>
+              <div class="translate-actions">
+                <button type="button" class="btn btn-primary" id="btn-translate" disabled>자동 번역 시작</button>
+                <button type="button" class="btn btn-outline" id="btn-check-translation" disabled title="Step 3에서 고른 한국어 VTT를 위의 영어 자막과 비교합니다">선택한 한국어 VTT 검사</button>
+              </div>
+              <div class="progress-wrap" id="translate-progress" hidden>
+                <div class="progress-bar"><div class="progress-fill" id="translate-progress-fill"></div></div>
+                <div class="progress-info"><span id="translate-stage"></span><span id="translate-percent">0%</span></div>
+              </div>
+              <div class="translate-result" id="translate-result" role="status" hidden></div>
+            </div>
+
+            <details class="manual-translate">
+            <summary>직접 번역해서 올리기</summary>
             <div class="guide-panel">
               <div class="guide-text">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1.3.5 2.6 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
@@ -142,6 +190,7 @@
               </div>
             </div>
             <div class="upload-status" id="upload-status-msg" hidden></div>
+            </details>
           </div>
         </div>
 
@@ -456,6 +505,7 @@
   <!-- Scripts -->
   <script src="/web/liquid-glass.js?v=20260808-3"></script>
   <script src="/web/player.js?v=20260809-5"></script>
-  <script src="/web/app.js?v=20260809-1"></script>
+  <script src="/web/app.js?v=20261222-1"></script>
+  <script src="/web/translate.js?v=20261222-1"></script>
 </body>
 </html>

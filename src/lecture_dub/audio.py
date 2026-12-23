@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-import tempfile
 import wave
 from pathlib import Path
 
@@ -145,48 +144,13 @@ async def synthesize_timeline(
     rate: str,
     keep_segments: bool = False,
 ) -> None:
-    require_ffmpeg()
-    if not cues:
-        raise ValueError("At least one subtitle cue is required")
+    """Create an Edge TTS dub. Retry and resume live in the provider pipeline."""
+    from .tts_providers import ProviderSelection, synthesize_timeline_with_provider
 
-    output.parent.mkdir(parents=True, exist_ok=True)
-
-    temporary_parent = output.parent if keep_segments else None
-    with tempfile.TemporaryDirectory(prefix="lecture-dub-", dir=temporary_parent) as temp_name:
-        temp_dir = Path(temp_name)
-        prepared: list[tuple[Cue, Path, float]] = []
-        total = len(cues)
-
-        report_progress("TTS 생성", 0, total)
-        for index, cue in enumerate(cues):
-            next_start = cues[index + 1].start if index + 1 < total else cue.end
-            slot = max(0.15, next_start - cue.start)
-            mp3_path = temp_dir / f"{index:05d}.mp3"
-            wav_path = temp_dir / f"{index:05d}.wav"
-            await generate_tts(cue.text, mp3_path, voice=voice, rate=rate)
-            duration = convert_to_timeline_wav(mp3_path, wav_path, max_duration=slot)
-            prepared.append((cue, wav_path, duration))
-            report_progress("TTS 생성", index + 1, total)
-
-        with wave.open(str(output), "wb") as target:
-            target.setnchannels(CHANNELS)
-            target.setsampwidth(SAMPLE_WIDTH)
-            target.setframerate(SAMPLE_RATE)
-
-            cursor = 0.0
-            report_progress("WAV 조립", 0, total)
-            for index, (cue, wav_path, _duration) in enumerate(prepared):
-                if cue.start > cursor:
-                    write_silence(target, cue.start - cursor)
-                    cursor = cue.start
-                written = append_wav(target, wav_path)
-                cursor += written
-                report_progress("WAV 조립", index + 1, total)
-
-            target.writeframes(b"")
-
-        if keep_segments:
-            segment_dir = output.with_suffix("").with_name(output.stem + "-segments")
-            if segment_dir.exists():
-                shutil.rmtree(segment_dir)
-            shutil.copytree(temp_dir, segment_dir)
+    await synthesize_timeline_with_provider(
+        cues,
+        output=output,
+        selection=ProviderSelection(engine="edge", voice=voice, rate=rate),
+        models_root=Path("models"),
+        keep_segments=keep_segments,
+    )

@@ -11,6 +11,7 @@ requires-python = ">=3.11"
 license = "MIT"
 authors = [{ name = "HyunKN" }]
 dependencies = [
+  "anthropic>=2.24,<3",
   "edge-tts>=7.2.8,<8",
   "yt-dlp>=2025.1.0",
   "fastapi>=0.115",

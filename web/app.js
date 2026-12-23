@@ -149,6 +149,7 @@
             setPill("badge-extract", "완료", "done");
             setPill("badge-translate", "진행 가능", "done");
             renderExtractedChips(data.files || []);
+            window.dispatchEvent(new CustomEvent("lecture-dub-extracted", { detail: data.files || [] }));
           } else if (data.type === "error") {
             appendLog("log-extract", data.message, "error");
             setPill("badge-extract", "실패", "error");
@@ -328,6 +329,14 @@
       setPill("badge-translate", "실패", "error");
     }
   }
+
+  window.addEventListener("lecture-dub-korean-vtt", async event => {
+    setPill("badge-synth", "진행 가능", "done");
+    await loadKoVttOptions();
+    selectKoVtt.value = event.detail.path;
+    saveWorkflowSettings({ koVtt: event.detail.path });
+    updateSynthesisButton();
+  });
 
   function showUploadStatus(msg, type) {
     uploadStatusMsg.hidden = false;
@@ -547,6 +556,13 @@
         try {
           const response = await fetch(`/api/synthesize/${encodeURIComponent(jobId)}`, { cache: "no-store" });
           const job = await response.json();
+          if (response.status === 404) {
+            // The server restarted and forgot this job; polling again can never succeed.
+            appendLog("log-synth", "서버가 재시작되어 합성이 중단됐습니다. 합성 시작을 다시 누르면 완성된 구간부터 이어서 만듭니다.", "error");
+            setPill("badge-synth", "중단됨", "error");
+            localStorage.removeItem(SYNTH_JOB_STORAGE_KEY);
+            break;
+          }
           if (!response.ok) throw new Error(job.error || `HTTP ${response.status}`);
 
           renderSynthesisJob(job);

@@ -199,7 +199,8 @@ def _resolve_output(vtt_path: Path, custom_output_name: str) -> Path:
         safe_name = re.sub(r'[\\/*?:"<>|]', "_", custom_output_name)
         return OUTPUT_DIR / "ko" / safe_name
 
-    stem = vtt_path.stem
+    # The dub made from the reading file (강의.tts.ko.vtt) belongs to 강의.ko.vtt.
+    stem = vtt_path.stem.removesuffix(".tts.ko")
     if stem.endswith(".en"):
         stem = stem[:-3] + ".ko"
     elif not stem.endswith(".ko"):

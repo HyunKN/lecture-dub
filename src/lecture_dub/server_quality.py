@@ -9,11 +9,13 @@ from fastapi.responses import HTMLResponse
 from .server_local import app as existing_app
 from .server_local import index as existing_index
 from .subtitle_quality import rank_english_vtts
+from .translate_api import router as translate_router
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 OUTPUT_DIR = ROOT / "output"
 
 app = FastAPI(title="Lecture Dub")
+app.include_router(translate_router)
 
 
 @app.get("/", response_class=HTMLResponse)
